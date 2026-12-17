@@ -113,6 +113,14 @@ fn watch() -> Result<(Arc<RwLock<HashSet<IpAddr>>>, notify::RecommendedWatcher)>
     Ok((blacklist, watcher))
 }
 
+/// Reduces a handshake's server address to the bare hostname
+fn normalize_host(addr: &str) -> &str {
+    addr.split(['?', '\0'])
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches('.')
+}
+
 async fn handle(
     client: &mut TcpStream,
     peer_addr: SocketAddr,
@@ -138,11 +146,7 @@ async fn handle(
 
     match Handshake::decode_packet(&mut cursor) {
         Ok(handshake) => {
-            let used_addr = handshake
-                .server_adddress
-                .0
-                .trim_end_matches('.')
-                .to_string();
+            let used_addr = normalize_host(&handshake.server_adddress.0).to_string();
 
             if used_addr != target_domain {
                 warn!("Dropped connection from {} to {}", peer_addr, used_addr);
@@ -203,4 +207,28 @@ async fn strike(ip: IpAddr) -> Result<()> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_host;
+
+    #[test]
+    fn normalizes_handshake_hosts() {
+        for addr in [
+            "mc.example.com",
+            "mc.example.com.",
+            "mc.example.com.?_o=mc.example.com%3A25565",
+            "mc.example.com\0FML2\0",
+            "mc.example.com.\0FML3\0",
+        ] {
+            assert_eq!(normalize_host(addr), "mc.example.com");
+        }
+    }
+
+    #[test]
+    fn does_not_match_target_outside_hostname() {
+        assert_eq!(normalize_host("evil.com?_o=mc.example.com"), "evil.com");
+        assert_eq!(normalize_host("?_o=mc.example.com"), "");
+    }
 }
